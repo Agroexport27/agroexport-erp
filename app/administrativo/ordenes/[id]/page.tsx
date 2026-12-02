@@ -18,7 +18,7 @@ import { fechaLocalHoy } from "@/lib/fechaLocal";
 const COLOR: Record<string, string> = {
   PENDIENTE: "bg-yellow-100 text-yellow-800",
   PARCIAL: "bg-blue-100 text-blue-800",
-  SURTIDA: "bg-green-100 text-green-800",
+  COMPLETADA: "bg-green-100 text-green-800",
   CANCELADA: "bg-gray-100 text-gray-600",
 };
 
@@ -192,7 +192,7 @@ export default function OrdenCompraPage() {
         return false;
       }
     }
-    // Si cambiaron cantidades, el estatus de surtido se recalcula; si lo cambiaste tú a mano, se respeta.
+    // Si cambiaron cantidades, el estatus se recalcula; si lo cambiaste tú a mano, se respeta.
     if (oc.estatus !== "CANCELADA" && oc.estatus === estatusOriginal) {
       await supabase.rpc("adm_recalcular_estatus_oc", { p_oc: id });
     }
@@ -357,7 +357,7 @@ export default function OrdenCompraPage() {
             <select className="input" value={oc.estatus} onChange={(e) => set("estatus", e.target.value)}>
               <option value="PENDIENTE">Pendiente</option>
               <option value="PARCIAL">Parcial</option>
-              <option value="SURTIDA">Surtida</option>
+              <option value="COMPLETADA">Completada</option>
               <option value="CANCELADA">Cancelada</option>
             </select>
           </div>
