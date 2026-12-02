@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import SolicitudForm from "@/components/administrativo/SolicitudForm";
 import { fechaMx } from "@/lib/administrativo";
+import { generarPdfSolicitudCompra } from "@/lib/pdf/solicitudCompra";
 
 const COLOR: Record<string, string> = {
   PENDIENTE: "bg-yellow-100 text-yellow-800",
@@ -73,6 +74,30 @@ export default function SolicitudesPage() {
     cargar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtro]);
+
+  function descargarPdf(s: any) {
+    generarPdfSolicitudCompra({
+      folio: s.folio,
+      fecha: s.fecha,
+      estatus: s.estatus,
+      urgente: !!s.urgente,
+      solicitante: s.solicitante,
+      campo: s.campos?.nombre ?? null,
+      uso: s.uso,
+      notas: s.notas,
+      sinOrden: s.requiere_oc === false,
+      monto: s.monto != null ? Number(s.monto) : null,
+      autorizadaPor: s.autorizada_nombre ?? s.autorizada_por ?? null,
+      autorizadaFecha: s.autorizada_at ? String(s.autorizada_at).slice(0, 10) : null,
+      motivoRechazo: s.motivo_rechazo,
+      ordenes: (ordenesPor[s.id] ?? []).map((o) => ({ folio: o.folio, proveedor: o.proveedor_nombre, estatus: o.estatus })),
+      lineas: (lineasPor[s.id] ?? []).map((l) => ({
+        descripcion: l.descripcion,
+        cantidad: Number(l.cantidad),
+        unidad: l.unidad ?? "",
+      })),
+    });
+  }
 
   async function autorizar(s: any, conOrden: boolean | null) {
     const sinOrden = conOrden === false || (conOrden === null && s.requiere_oc === false);
@@ -196,6 +221,9 @@ export default function SolicitudesPage() {
                 </a>
               ))}
               <span className="ml-auto flex flex-wrap gap-1">
+                <button className="btn-secondary text-xs" onClick={() => descargarPdf(s)}>
+                  PDF
+                </button>
                 {s.estatus === "PENDIENTE" && (
                   <>
                     <button className="btn-secondary text-xs" onClick={() => setEditando(s)}>
