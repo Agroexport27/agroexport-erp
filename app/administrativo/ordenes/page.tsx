@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { dinero, fechaMx } from "@/lib/administrativo";
 import { fechaLocalHoy } from "@/lib/fechaLocal";
+import { generarPdfOrdenCompra } from "@/lib/pdf/ordenCompra";
 
 const COLOR: Record<string, string> = {
   PENDIENTE: "bg-yellow-100 text-yellow-800",
@@ -88,6 +89,62 @@ export default function OrdenesCompraPage() {
     setRecCant({});
     setError(null);
     setMensaje(null);
+  }
+
+  // PDF directo desde la lista (con los datos guardados de la orden)
+  function descargarPdf(o: any) {
+    generarPdfOrdenCompra({
+      folio: o.folio,
+      fecha: o.fecha,
+      estatus: o.estatus,
+      solicitudFolio: o.adm_solicitudes?.folio ?? null,
+      proveedor: {
+        nombre: o.proveedor_nombre ?? "",
+        rfc: o.proveedor_rfc,
+        contacto: o.proveedor_contacto,
+        direccion: o.proveedor_direccion,
+      },
+      solicitante: o.solicitante,
+      campo: campos.find((c) => c.id === o.campo_id)?.nombre ?? null,
+      fechaEntrega: o.fecha_entrega,
+      lugarEntrega: o.lugar_entrega,
+      condicionesPago: o.condiciones_pago,
+      moneda: o.moneda,
+      ivaPct: Number(o.iva_pct) || 0,
+      notas: o.notas,
+      autorizo: o.autorizada_nombre ?? null,
+      autorizoFecha: o.autorizada_at ? String(o.autorizada_at).slice(0, 10) : null,
+      lineas: (lineasPor[o.id] ?? []).map((l) => ({
+        descripcion: l.descripcion,
+        cantidad: Number(l.cantidad),
+        unidad: l.unidad ?? "",
+        precio: Number(l.precio_unitario) || 0,
+      })),
+    });
+  }
+
+  // Quita un concepto de la orden (aunque ya esté autorizada); solo si no tiene recepciones.
+  async function quitarConcepto(o: any, l: any) {
+    setError(null);
+    setMensaje(null);
+    if (Number(l.cantidad_recibida) > 0) {
+      setError("Ese concepto ya tiene recepciones. Elimina primero la recepción (desde \"Abrir\").");
+      return;
+    }
+    if ((lineasPor[o.id] ?? []).length <= 1) {
+      setError("Es el único concepto de la orden. Si ya no se compra, cancela o elimina la orden.");
+      return;
+    }
+    if (!confirm(`¿Quitar "${l.descripcion}" de la orden ${o.folio}?`)) return;
+    const { error } = await supabase.from("adm_oc_lineas").delete().eq("id", l.id);
+    if (error) {
+      setError(error.message);
+      return;
+    }
+    await supabase.rpc("adm_recalcular_totales_oc", { p_oc: o.id });
+    await supabase.rpc("adm_recalcular_estatus_oc", { p_oc: o.id });
+    setMensaje(`Se quitó el concepto de ${o.folio}.`);
+    cargar();
   }
 
   async function nueva() {
@@ -217,6 +274,9 @@ export default function OrdenesCompraPage() {
               <span className="text-xs text-campo-500">{lin.length} concepto(s)</span>
               <span className="text-xs font-medium text-campo-800">{dinero(Number(o.total), o.moneda)}</span>
               <span className="ml-auto flex flex-wrap gap-1">
+                <button className="btn-secondary text-xs" onClick={() => descargarPdf(o)}>
+                  PDF
+                </button>
                 {puedeCompletar && (
                   <button className="btn-primary text-xs" onClick={() => abrirOCerrar(o)}>
                     {esAbierta ? "Cerrar" : "Completar"}
@@ -245,6 +305,7 @@ export default function OrdenesCompraPage() {
                         <th className="py-1 text-right">Importe</th>
                         <th className="py-1 text-right">Recibido</th>
                         {puedeCompletar && <th className="w-36 py-1">Recibo ahora</th>}
+                        {o.estatus !== "CANCELADA" && <th className="w-8 py-1"></th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -290,12 +351,23 @@ export default function OrdenesCompraPage() {
                                 </div>
                               </td>
                             )}
+                            {o.estatus !== "CANCELADA" && (
+                              <td className="py-1 text-right">
+                                <button
+                                  className="btn-danger px-2 text-xs"
+                                  title="Quitar este concepto de la orden"
+                                  onClick={() => quitarConcepto(o, l)}
+                                >
+                                  ✕
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         );
                       })}
                       {lin.length === 0 && (
                         <tr>
-                          <td className="py-2 text-campo-400" colSpan={6}>
+                          <td className="py-2 text-campo-400" colSpan={7}>
                             Esta orden no tiene conceptos.
                           </td>
                         </tr>

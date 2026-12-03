@@ -422,7 +422,7 @@ export default function OrdenCompraPage() {
 
       <div className="card mb-4 p-4">
         <h2 className="mb-2 text-sm font-semibold text-campo-800">Conceptos</h2>
-        <LineasEditor lineas={lineas} onChange={setLineas} catalogo={catalogo} conPrecio moneda={oc.moneda} />
+        <LineasEditor lineas={lineas} onChange={setLineas} catalogo={catalogo} conPrecio moneda={oc.moneda} sinAgregar={!!oc.solicitud_id} />
         <div className="mt-3 flex flex-col items-end text-sm text-campo-700">
           <span>Subtotal: {dinero(totales.subtotal, oc.moneda)}</span>
           <span>IVA ({Number(oc.iva_pct) || 0}%): {dinero(totales.iva, oc.moneda)}</span>

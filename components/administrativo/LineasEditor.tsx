@@ -17,6 +17,7 @@ export default function LineasEditor({
   conPrecio,
   moneda = "MXN",
   bloqueadas,
+  sinAgregar,
 }: {
   lineas: LineaUI[];
   onChange: (l: LineaUI[]) => void;
@@ -24,6 +25,7 @@ export default function LineasEditor({
   conPrecio?: boolean;
   moneda?: string;
   bloqueadas?: boolean;
+  sinAgregar?: boolean; // solo permite quitar / editar renglones, no agregar nuevos
 }) {
   function actualizar(key: string, cambios: Partial<LineaUI>) {
     onChange(lineas.map((l) => (l.key === key ? { ...l, ...cambios } : l)));
@@ -153,7 +155,7 @@ export default function LineasEditor({
           </tbody>
         </table>
       </div>
-      {!bloqueadas && (
+      {!bloqueadas && !sinAgregar && (
         <button className="btn-secondary mt-2 text-xs" onClick={() => onChange([...lineas, lineaVacia()])}>
           + Agregar concepto
         </button>

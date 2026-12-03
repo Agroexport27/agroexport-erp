@@ -19,6 +19,9 @@ export default function SolicitudesPage() {
   const [lineasPor, setLineasPor] = useState<Record<string, any[]>>({});
   const [ordenesPor, setOrdenesPor] = useState<Record<string, any[]>>({});
   const [filtro, setFiltro] = useState<"PENDIENTE" | "AUTORIZADA" | "TODAS">("PENDIENTE");
+  const [busqueda, setBusqueda] = useState("");
+  // Al buscar se revisan todas las solicitudes, sin importar la pestaña elegida.
+  const filtroEfectivo = busqueda.trim() ? "TODAS" : filtro;
   const [esAutorizador, setEsAutorizador] = useState(false);
   const [mostrarForm, setMostrarForm] = useState(false);
   const [editando, setEditando] = useState<any | null>(null);
@@ -36,7 +39,7 @@ export default function SolicitudesPage() {
       .select("*, campos(nombre)")
       .order("created_at", { ascending: false })
       .limit(500);
-    if (filtro !== "TODAS") q = q.eq("estatus", filtro);
+    if (filtroEfectivo !== "TODAS") q = q.eq("estatus", filtroEfectivo);
     const { data, error } = await q;
     if (error) setError(error.message);
     else {
@@ -73,7 +76,7 @@ export default function SolicitudesPage() {
   useEffect(() => {
     cargar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtro]);
+  }, [filtroEfectivo]);
 
   function descargarPdf(s: any) {
     generarPdfSolicitudCompra({
@@ -138,6 +141,23 @@ export default function SolicitudesPage() {
     else cargar();
   }
 
+  // Búsqueda por folio, solicitante, uso o concepto (ignora acentos y mayúsculas)
+  const norm = (t: any) =>
+    String(t ?? "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+  const q = norm(busqueda.trim());
+  const visibles = q
+    ? filas.filter(
+        (s) =>
+          norm(s.folio).includes(q) ||
+          norm(s.solicitante).includes(q) ||
+          norm(s.uso).includes(q) ||
+          (lineasPor[s.id] ?? []).some((l) => norm(l.descripcion).includes(q))
+      )
+    : filas;
+
   return (
     <div>
       <h1 className="text-2xl font-semibold text-campo-900">Solicitudes de compra</h1>
@@ -185,6 +205,12 @@ export default function SolicitudesPage() {
             {f === "PENDIENTE" ? "Pendientes" : f === "AUTORIZADA" ? "Autorizadas" : "Todas"}
           </button>
         ))}
+        <input
+          className="input max-w-xs"
+          placeholder="Buscar folio o concepto"
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+        />
         {!esAutorizador && (
           <span className="self-center text-xs text-campo-400">
             Tu usuario no es autorizador: puedes capturar solicitudes, pero no autorizarlas.
@@ -193,9 +219,11 @@ export default function SolicitudesPage() {
       </div>
 
       {loading && <p className="text-sm text-campo-400">Cargando…</p>}
-      {!loading && filas.length === 0 && <p className="text-sm text-campo-400">Sin solicitudes.</p>}
+      {!loading && visibles.length === 0 && (
+        <p className="text-sm text-campo-400">{busqueda.trim() ? "Sin resultados para esa búsqueda." : "Sin solicitudes."}</p>
+      )}
 
-      {filas.map((s) => {
+      {visibles.map((s) => {
         const lin = lineasPor[s.id] ?? [];
         const ordenes = ordenesPor[s.id] ?? [];
         return (
