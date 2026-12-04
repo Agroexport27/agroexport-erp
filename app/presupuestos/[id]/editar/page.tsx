@@ -16,6 +16,8 @@ export default function EditarPresupuestoPage() {
   const [faltantes, setFaltantes] = useState<any[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rubros, setRubros] = useState<{ grupo: string; tipo: "directo" | "indirecto" }[]>([]);
+  const [nuevo, setNuevo] = useState({ rubro: "", rubroNuevo: "", tipo: "directo", concepto: "", monto: "" });
 
   async function cargar() {
     try {
@@ -28,6 +30,9 @@ export default function EditarPresupuestoPage() {
       const { data: todos } = await supabase.from("pres_conceptos").select("*").eq("activo", true).order("orden");
       const tienen = new Set(d.partidas.map((p) => p.concepto_id));
       setFaltantes((todos ?? []).filter((c: any) => !tienen.has(c.id)));
+      const vistos = new Map<string, "directo" | "indirecto">();
+      for (const c of (todos ?? []) as any[]) if (!vistos.has(c.grupo)) vistos.set(c.grupo, c.tipo);
+      setRubros(Array.from(vistos.entries()).map(([grupo, tipo]) => ({ grupo, tipo })));
     } catch (e: any) {
       setError(e.message);
     }
@@ -79,6 +84,42 @@ export default function EditarPresupuestoPage() {
     const { error } = await supabase.from("pres_partidas").insert({ presupuesto_id: id, concepto_id: c.id, usd_por_ha: 0 });
     if (error) setError(error.message);
     else cargar();
+  }
+
+  async function agregarNuevo() {
+    setError(null);
+    setMsg(null);
+    const esNuevoRubro = nuevo.rubro === "__nuevo";
+    const grupo = (esNuevoRubro ? nuevo.rubroNuevo : nuevo.rubro).trim().toUpperCase();
+    const concepto = nuevo.concepto.trim().toUpperCase();
+    if (!grupo) return setError("Elige un rubro o escribe uno nuevo.");
+    if (!concepto) return setError("Escribe el nombre del concepto.");
+    const tipo = esNuevoRubro ? nuevo.tipo : rubros.find((r) => r.grupo === grupo)?.tipo ?? "directo";
+    // ¿ya existe en el catálogo?
+    const { data: ya } = await supabase.from("pres_conceptos").select("*").eq("grupo", grupo).eq("concepto", concepto).maybeSingle();
+    let conceptoId = ya?.id as string | undefined;
+    if (!conceptoId) {
+      const { data: maxO } = await supabase.from("pres_conceptos").select("orden").order("orden", { ascending: false }).limit(1);
+      const orden = ((maxO ?? [])[0]?.orden ?? 0) + 1;
+      const { data: creado, error: e1 } = await supabase.from("pres_conceptos").insert({ grupo, concepto, tipo, orden }).select("id").single();
+      if (e1) return setError(e1.message);
+      conceptoId = creado.id;
+    }
+    if (datos!.partidas.some((p) => p.concepto_id === conceptoId)) return setError("Ese concepto ya está en este presupuesto.");
+    const { error: e2 } = await supabase.from("pres_partidas").insert({ presupuesto_id: id, concepto_id: conceptoId, usd_por_ha: num(nuevo.monto) });
+    if (e2) return setError(e2.message);
+    setNuevo({ rubro: nuevo.rubro, rubroNuevo: nuevo.rubroNuevo, tipo: nuevo.tipo, concepto: "", monto: "" });
+    setMsg(`Agregado: ${grupo} · ${concepto}. Los cambios de montos que no hayas guardado se conservan abajo.`);
+    // recarga sin pisar lo que estás editando
+    const d = await cargarTablero(supabase, id);
+    setDatos(d);
+    setMontos((m) => ({ ...Object.fromEntries(d.partidas.map((p) => [p.id, String(p.usd_por_ha)])), ...m }));
+    const { data: todos } = await supabase.from("pres_conceptos").select("*").eq("activo", true).order("orden");
+    const tienen = new Set(d.partidas.map((p) => p.concepto_id));
+    setFaltantes((todos ?? []).filter((c: any) => !tienen.has(c.id)));
+    const vistos = new Map<string, "directo" | "indirecto">();
+    for (const c of (todos ?? []) as any[]) if (!vistos.has(c.grupo)) vistos.set(c.grupo, c.tipo);
+    setRubros(Array.from(vistos.entries()).map(([g, t]) => ({ grupo: g, tipo: t })));
   }
 
   async function quitar(p: any) {
@@ -164,6 +205,50 @@ export default function EditarPresupuestoPage() {
           </table>
         </div>
       ))}
+
+      <div className="card space-y-3 p-4">
+        <p className="text-sm font-medium text-campo-800">Agregar concepto o rubro nuevo</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="text-xs text-campo-600">
+            Rubro
+            <select className="input mt-1" value={nuevo.rubro} onChange={(e) => setNuevo({ ...nuevo, rubro: e.target.value })}>
+              <option value="">— elegir —</option>
+              {rubros.map((r) => (
+                <option key={r.grupo} value={r.grupo}>
+                  {r.grupo} ({r.tipo})
+                </option>
+              ))}
+              <option value="__nuevo">+ Rubro nuevo…</option>
+            </select>
+          </label>
+          {nuevo.rubro === "__nuevo" && (
+            <>
+              <label className="text-xs text-campo-600">
+                Nombre del rubro nuevo
+                <input className="input mt-1" value={nuevo.rubroNuevo} onChange={(e) => setNuevo({ ...nuevo, rubroNuevo: e.target.value })} />
+              </label>
+              <label className="text-xs text-campo-600">
+                El rubro es
+                <select className="input mt-1" value={nuevo.tipo} onChange={(e) => setNuevo({ ...nuevo, tipo: e.target.value })}>
+                  <option value="directo">Directo (solo de este cultivo)</option>
+                  <option value="indirecto">Indirecto (se reparte entre cultivos)</option>
+                </select>
+              </label>
+            </>
+          )}
+          <label className="text-xs text-campo-600">
+            Concepto
+            <input className="input mt-1" value={nuevo.concepto} onChange={(e) => setNuevo({ ...nuevo, concepto: e.target.value })} />
+          </label>
+          <label className="text-xs text-campo-600">
+            USD por hectárea
+            <input className="input mt-1" inputMode="decimal" value={nuevo.monto} onChange={(e) => setNuevo({ ...nuevo, monto: e.target.value })} />
+          </label>
+        </div>
+        <button className="btn-secondary" onClick={agregarNuevo}>
+          + Agregar al presupuesto
+        </button>
+      </div>
 
       {faltantes.length > 0 && (
         <div className="card p-4">
