@@ -15,6 +15,7 @@ const MODULOS = [
   { nombre: "Cosecha", href: "/cosecha" },
   { nombre: "Embarques", href: "/embarques" },
   { nombre: "Administrativo", href: "/administrativo" },
+  { nombre: "Presupuestos", href: "/presupuestos" },
 ];
 
 export default function AppShell({
