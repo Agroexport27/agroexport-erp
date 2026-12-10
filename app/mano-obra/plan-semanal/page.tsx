@@ -198,6 +198,23 @@ export default function PlanSemanalPage() {
     }
   }
 
+  // Borra el plan de la semana para empezar de cero (si hay un campo elegido, solo lo de ese campo)
+  async function borrarPlan() {
+    setError(null);
+    setMensaje(null);
+    const objetivo = lineas.filter((l) => (campoId ? l.cuadro_id && cuadroPorId.get(l.cuadro_id)?.campoId === campoId : true));
+    if (objetivo.length === 0) return setMensaje("No hay nada que borrar en esta semana.");
+    const alcance = campoId ? `del campo ${nombreCampo}` : "de todos los campos";
+    if (!confirm(`¿Borrar las ${objetivo.length} actividades del plan ${alcance} para la semana del ${fechaCorta(dias[0])} al ${fechaCorta(dias[6])}? No se puede deshacer.`)) return;
+    const ids = objetivo.map((l) => l.id);
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await supabase.from("plan_semanal_lineas").delete().in("id", ids.slice(i, i + 100));
+      if (error) return setError(error.message);
+    }
+    setLineas((ls) => ls.filter((l) => !ids.includes(l.id)));
+    setMensaje("Plan borrado. Puedes empezar de cero.");
+  }
+
   async function copiarSemanaAnterior() {
     setError(null);
     setMensaje(null);
@@ -347,6 +364,9 @@ export default function PlanSemanalPage() {
           Solo cuadros con plan
         </label>
         <div className="ml-auto flex flex-wrap gap-2">
+          <button className="btn-danger" onClick={borrarPlan} title="Borra todo el plan de esta semana para empezar de cero">
+            Borrar plan
+          </button>
           <button className="btn-secondary" onClick={copiarSemanaAnterior}>
             Copiar semana anterior
           </button>
