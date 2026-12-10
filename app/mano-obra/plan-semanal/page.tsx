@@ -11,12 +11,16 @@ const DIA_KEYS = ["lun", "mar", "mie", "jue", "vie", "sab", "dom"] as const;
 const DIA_NOMBRES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 
 const ACTIVIDADES: Record<Area, string[]> = {
-  MAQUINARIA: ["Cultivadora", "Preparación de terreno", "Limpieza", "Movimiento", "Varios"],
+  MAQUINARIA: ["Cultivadora", "Preparación de terreno", "Limpieza", "Movimiento", "Fumigación", "Varios"],
   MANO_OBRA: ["Plantación", "Deshierbe", "Movimiento de guías", "Descole", "Preparación de terreno", "Riego", "Varios"],
 };
-const TITULO: Record<Area, { nombre: string; unidad: string }> = {
-  MAQUINARIA: { nombre: "Maquinaria", unidad: "equipos por día" },
-  MANO_OBRA: { nombre: "Mano de obra", unidad: "personas por día" },
+const CORTO: Record<string, string> = { "Preparación de terreno": "Prep. terreno", "Movimiento de guías": "Mov. guías" };
+const corto = (a: string) => CORTO[a] ?? a;
+
+// Colores: maquinaria en naranja, mano de obra en verde
+const CHIP: Record<Area, string> = {
+  MAQUINARIA: "bg-orange-100 text-orange-900 border-orange-300",
+  MANO_OBRA: "bg-green-100 text-green-900 border-green-300",
 };
 
 type Cuadro = { id: string; nombre: string; campoId: string; campo: string; ha: number; fecha: string | null };
@@ -45,6 +49,10 @@ function semanaPorDefecto() {
 }
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 const fechaCorta = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+const cant = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+const mismaLinea = (l: Linea, area: Area, actividad: string, cuadroId: string | null, detalle: string) =>
+  l.area === area && l.actividad === actividad && (l.cuadro_id ?? null) === cuadroId && (actividad !== "Varios" || (l.detalle ?? "").trim().toLowerCase() === detalle.trim().toLowerCase());
+const vacia = (l: Linea) => DIA_KEYS.every((k) => !(Number(l[k]) > 0));
 
 export default function PlanSemanalPage() {
   const supabase = createClient();
@@ -55,15 +63,14 @@ export default function PlanSemanalPage() {
   const [semana, setSemana] = useState(semanaPorDefecto());
   const [cuadros, setCuadros] = useState<Cuadro[]>([]);
   const [lineas, setLineas] = useState<Linea[]>([]);
-  const [add, setAdd] = useState<Record<Area, { actividad: string; cuadro: string; detalle: string }>>({
-    MAQUINARIA: { actividad: ACTIVIDADES.MAQUINARIA[0], cuadro: "", detalle: "" },
-    MANO_OBRA: { actividad: ACTIVIDADES.MANO_OBRA[0], cuadro: "", detalle: "" },
-  });
+  const [soloConPlan, setSoloConPlan] = useState(false);
+  const [celda, setCelda] = useState<{ cuadroId: string | null; dia: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
 
   const dias = useMemo(() => Array.from({ length: 7 }, (_, i) => sumarDiasISO(semana, i)), [semana]);
+  const normalizar = (l: any): Linea => ({ ...l, lun: +l.lun, mar: +l.mar, mie: +l.mie, jue: +l.jue, vie: +l.vie, sab: +l.sab, dom: +l.dom });
 
   useEffect(() => {
     supabase
@@ -120,7 +127,6 @@ export default function PlanSemanalPage() {
     setLineas(((data ?? []) as any[]).map(normalizar));
     setCargando(false);
   }
-  const normalizar = (l: any): Linea => ({ ...l, lun: +l.lun, mar: +l.mar, mie: +l.mie, jue: +l.jue, vie: +l.vie, sab: +l.sab, dom: +l.dom });
 
   useEffect(() => {
     cargarCuadros();
@@ -135,67 +141,61 @@ export default function PlanSemanalPage() {
   const cuadrosVisibles = useMemo(() => cuadros.filter((c) => !campoId || c.campoId === campoId), [cuadros, campoId]);
   const nombreCampo = campos.find((c) => c.id === campoId)?.nombre ?? "Todos los campos";
 
-  const lineasVisibles = useMemo(
-    () => lineas.filter((l) => !campoId || !l.cuadro_id || cuadroPorId.get(l.cuadro_id)?.campoId === campoId),
-    [lineas, campoId, cuadroPorId]
-  );
-  function ordenadas(area: Area) {
-    const acts = ACTIVIDADES[area];
-    return lineasVisibles
-      .filter((l) => l.area === area)
-      .sort((a, b) => {
-        const ia = acts.indexOf(a.actividad);
-        const ib = acts.indexOf(b.actividad);
-        if (ia !== ib) return ia - ib;
-        const ca = a.cuadro_id ? cuadroPorId.get(a.cuadro_id) : null;
-        const cb = b.cuadro_id ? cuadroPorId.get(b.cuadro_id) : null;
-        return natural(ca ? `${ca.campo} ${ca.nombre}` : "", cb ? `${cb.campo} ${cb.nombre}` : "");
-      });
+  function itemsDe(cuadroId: string | null, dia: number) {
+    return lineas
+      .filter((l) => (l.cuadro_id ?? null) === cuadroId && Number(l[DIA_KEYS[dia]]) > 0)
+      .sort((a, b) => (a.area === b.area ? ACTIVIDADES[a.area].indexOf(a.actividad) - ACTIVIDADES[b.area].indexOf(b.actividad) : a.area === "MAQUINARIA" ? -1 : 1));
   }
+  const tieneAlgo = (cuadroId: string | null) => lineas.some((l) => (l.cuadro_id ?? null) === cuadroId && !vacia(l));
+  const hayGeneral = lineas.some((l) => !l.cuadro_id && !vacia(l));
+
+  const filas = useMemo(() => {
+    const base = cuadrosVisibles.filter((c) => !soloConPlan || tieneAlgo(c.id));
+    return base;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cuadrosVisibles, soloConPlan, lineas]);
+
+  const totales = (area: Area) =>
+    DIA_KEYS.map((k) =>
+      lineas
+        .filter((l) => l.area === area && (!l.cuadro_id || !campoId || cuadroPorId.get(l.cuadro_id)?.campoId === campoId))
+        .reduce((s, l) => s + (Number(l[k]) || 0), 0)
+    );
 
   // ---------- edición ----------
-  function cambiar(id: string, campo: keyof Linea, valor: any) {
-    setLineas((ls) => ls.map((l) => (l.id === id ? { ...l, [campo]: valor } : l)));
-  }
-  async function guardar(id: string) {
-    const l = lineas.find((x) => x.id === id);
-    if (!l) return;
+  async function guardarValores(l: Linea) {
+    if (vacia(l) && !l.notas) {
+      const { error } = await supabase.from("plan_semanal_lineas").delete().eq("id", l.id);
+      if (error) return setError(error.message);
+      setLineas((ls) => ls.filter((x) => x.id !== l.id));
+      return;
+    }
     const { error } = await supabase
       .from("plan_semanal_lineas")
-      .update({ lun: l.lun, mar: l.mar, mie: l.mie, jue: l.jue, vie: l.vie, sab: l.sab, dom: l.dom, notas: l.notas || null, detalle: l.detalle || null })
-      .eq("id", id);
-    if (error) setError(error.message);
-  }
-  async function quitar(l: Linea) {
-    const { error } = await supabase.from("plan_semanal_lineas").delete().eq("id", l.id);
+      .update({ lun: l.lun, mar: l.mar, mie: l.mie, jue: l.jue, vie: l.vie, sab: l.sab, dom: l.dom, notas: l.notas || null })
+      .eq("id", l.id);
     if (error) return setError(error.message);
-    setLineas((ls) => ls.filter((x) => x.id !== l.id));
+    setLineas((ls) => ls.map((x) => (x.id === l.id ? l : x)));
   }
 
-  async function agregar(area: Area) {
+  // Agrega (o actualiza) una actividad en un cuadro para varios días de una vez
+  async function aplicar(p: { area: Area; actividad: string; detalle: string; cuadroId: string | null; cantidad: number; dias: number[]; nota: string }) {
     setError(null);
-    setMensaje(null);
-    const f = add[area];
-    if (f.actividad === "Varios" && !f.detalle.trim()) return setError("En “Varios” escribe qué se va a hacer.");
-    let ids: (string | null)[];
-    if (f.cuadro === "__todos") {
-      ids = cuadrosVisibles.map((c) => c.id);
-      if (ids.length === 0) return setError("No hay cuadros en este campo para el ciclo.");
-      if (ids.length > 12 && !confirm(`Se agregarán ${ids.length} líneas (una por cuadro). ¿Continuar?`)) return;
-    } else ids = [f.cuadro || null];
-    if (f.cuadro === "" && f.actividad !== "Varios") return setError("Elige el cuadro (o “Todos los cuadros”).");
-    const filas = ids.map((cuadro_id) => ({
-      semana,
-      ciclo_id: cicloId,
-      area,
-      actividad: f.actividad,
-      cuadro_id,
-      detalle: f.detalle.trim() || null,
-    }));
-    const { data, error } = await supabase.from("plan_semanal_lineas").insert(filas).select("*");
-    if (error) return setError(error.message);
-    setLineas((ls) => [...ls, ...((data ?? []) as any[]).map(normalizar)]);
-    setAdd({ ...add, [area]: { ...f, detalle: "" } });
+    const existente = lineas.find((l) => mismaLinea(l, p.area, p.actividad, p.cuadroId, p.detalle));
+    if (existente) {
+      const nuevo: Linea = { ...existente, notas: p.nota || existente.notas };
+      p.dias.forEach((d) => ((nuevo as any)[DIA_KEYS[d]] = p.cantidad));
+      await guardarValores(nuevo);
+    } else {
+      const vals = Object.fromEntries(DIA_KEYS.map((k, i) => [k, p.dias.includes(i) ? p.cantidad : 0]));
+      const { data, error } = await supabase
+        .from("plan_semanal_lineas")
+        .insert({ semana, ciclo_id: cicloId, area: p.area, actividad: p.actividad, cuadro_id: p.cuadroId, detalle: p.actividad === "Varios" ? p.detalle.trim() : null, notas: p.nota || null, ...vals })
+        .select("*")
+        .single();
+      if (error) return setError(error.message);
+      setLineas((ls) => [...ls, normalizar(data)]);
+    }
   }
 
   async function copiarSemanaAnterior() {
@@ -205,200 +205,91 @@ export default function PlanSemanalPage() {
     const { data, error } = await supabase.from("plan_semanal_lineas").select("*").eq("semana", ant).eq("ciclo_id", cicloId);
     if (error) return setError(error.message);
     if (!data || data.length === 0) return setError(`No hay plan en la semana anterior (${fechaCorta(ant)}).`);
-    if (lineas.length > 0 && !confirm(`Ya hay ${lineas.length} líneas en esta semana. Se agregarán ${data.length} más de la semana anterior. ¿Continuar?`)) return;
-    const filas = (data as any[]).map(({ id, created_at, ...resto }) => ({ ...resto, semana }));
-    const { error: e2 } = await supabase.from("plan_semanal_lineas").insert(filas);
+    if (lineas.length > 0 && !confirm(`Ya hay ${lineas.length} actividades en esta semana. Se agregarán ${data.length} más de la semana anterior. ¿Continuar?`)) return;
+    const nuevas = (data as any[]).map(({ id, created_at, ...resto }) => ({ ...resto, semana }));
+    const { error: e2 } = await supabase.from("plan_semanal_lineas").insert(nuevas);
     if (e2) return setError(e2.message);
-    setMensaje(`Se copiaron ${filas.length} líneas de la semana anterior. Ajusta lo que cambie.`);
+    setMensaje(`Se copió el plan de la semana anterior (${nuevas.length} actividades). Ajusta lo que cambie.`);
     cargarLineas();
   }
 
-  // Trae la gente de deshierbe que sale de la regla automática (6 días, 1 persona por ha, deshierbe fuerte a los 30 días)
+  // Gente de deshierbe según la regla automática (6 días, 1 persona por ha, deshierbe fuerte a los 30 días)
   async function sugerirDeshierbe() {
     setError(null);
     setMensaje(null);
-    const filas: any[] = [];
-    const actualizar: { id: string; vals: any }[] = [];
+    const nuevas: any[] = [];
+    const actualizar: Linea[] = [];
     for (const c of cuadrosVisibles) {
       if (!c.fecha) continue;
       const por = dias.map((d) => jornalesDeshierbeDia(c.ha, c.fecha!, d).total);
       if (por.every((x) => x === 0)) continue;
       const vals = Object.fromEntries(DIA_KEYS.map((k, i) => [k, por[i]]));
-      const existente = lineas.find((l) => l.area === "MANO_OBRA" && l.actividad === "Deshierbe" && l.cuadro_id === c.id);
-      if (existente) actualizar.push({ id: existente.id, vals });
-      else filas.push({ semana, ciclo_id: cicloId, area: "MANO_OBRA", actividad: "Deshierbe", cuadro_id: c.id, ...vals });
+      const ex = lineas.find((l) => mismaLinea(l, "MANO_OBRA", "Deshierbe", c.id, ""));
+      if (ex) actualizar.push({ ...ex, ...(vals as any) });
+      else nuevas.push({ semana, ciclo_id: cicloId, area: "MANO_OBRA", actividad: "Deshierbe", cuadro_id: c.id, ...vals });
     }
-    if (filas.length + actualizar.length === 0) return setMensaje("Ningún cuadro tiene deshierbe programado esta semana según la regla automática.");
-    if (actualizar.length > 0 && !confirm(`Se reemplazarán las cantidades de ${actualizar.length} líneas de Deshierbe que ya tenías. ¿Continuar?`)) return;
-    if (filas.length) {
-      const { error } = await supabase.from("plan_semanal_lineas").insert(filas);
+    if (nuevas.length + actualizar.length === 0) return setMensaje("Ningún cuadro tiene deshierbe programado esta semana según la regla automática.");
+    if (actualizar.length > 0 && !confirm(`Se reemplazarán las cantidades de Deshierbe en ${actualizar.length} cuadros que ya tenías. ¿Continuar?`)) return;
+    if (nuevas.length) {
+      const { error } = await supabase.from("plan_semanal_lineas").insert(nuevas);
       if (error) return setError(error.message);
     }
-    for (const a of actualizar) {
-      const { error } = await supabase.from("plan_semanal_lineas").update(a.vals).eq("id", a.id);
-      if (error) return setError(error.message);
-    }
-    setMensaje(`Deshierbe sugerido: ${filas.length} líneas nuevas y ${actualizar.length} actualizadas. Ajusta lo que cambie.`);
+    for (const l of actualizar) await guardarValores(l);
+    setMensaje(`Deshierbe sugerido en ${nuevas.length + actualizar.length} cuadros. Ajusta lo que cambie.`);
     cargarLineas();
   }
 
   function descargarPdf() {
-    const mapa = (area: Area) =>
-      ordenadas(area).map((l) => {
+    const filasPdf = [
+      ...cuadrosVisibles.filter((c) => tieneAlgo(c.id)).map((c) => ({ etiqueta: `${c.nombre}`, campo: c.campo, ha: c.ha, cuadroId: c.id as string | null })),
+      ...(hayGeneral ? [{ etiqueta: "General / Varios", campo: "", ha: 0, cuadroId: null as string | null }] : []),
+    ].map((f) => ({
+      cuadro: f.etiqueta,
+      campo: f.campo,
+      hectareas: f.ha || null,
+      celdas: dias.map((_, d) =>
+        itemsDe(f.cuadroId, d).map((l) => ({
+          texto: `${l.actividad === "Varios" && l.detalle ? l.detalle : corto(l.actividad)} ${cant(Number(l[DIA_KEYS[d]]))}`,
+          maquinaria: l.area === "MAQUINARIA",
+        }))
+      ),
+    }));
+    const notas = lineas
+      .filter((l) => l.notas && (!l.cuadro_id || !campoId || cuadroPorId.get(l.cuadro_id)?.campoId === campoId))
+      .map((l) => {
         const c = l.cuadro_id ? cuadroPorId.get(l.cuadro_id) : null;
-        return {
-          actividad: l.actividad,
-          campo: c?.campo ?? "",
-          cuadro: c?.nombre ?? "",
-          hectareas: c?.ha ?? null,
-          detalle: l.detalle ?? "",
-          dias: DIA_KEYS.map((k) => Number(l[k]) || 0),
-          notas: l.notas ?? "",
-        };
+        return `${c ? c.nombre : "General"} · ${l.actividad === "Varios" && l.detalle ? l.detalle : l.actividad}: ${l.notas}`;
       });
     generarPdfPlanSemanal({
       ciclo: ciclos.find((c) => c.id === cicloId)?.clave ?? "",
       campo: nombreCampo,
-      semana,
       dias,
-      maquinaria: mapa("MAQUINARIA"),
-      manoObra: mapa("MANO_OBRA"),
+      filas: filasPdf,
+      totalGente: totales("MANO_OBRA"),
+      totalEquipos: totales("MAQUINARIA"),
+      notas,
     });
   }
 
-  const inp = "h-8 w-14 rounded border border-campo-200 px-1 text-center text-sm focus:border-campo-500 focus:outline-none";
+  const tg = totales("MANO_OBRA");
+  const te = totales("MAQUINARIA");
 
-  function tablaArea(area: Area) {
-    const filas = ordenadas(area);
-    const tot = DIA_KEYS.map((k) => filas.reduce((s, l) => s + (Number(l[k]) || 0), 0));
-    const f = add[area];
+  function celdaUI(cuadroId: string | null, d: number) {
+    const items = itemsDe(cuadroId, d);
     return (
-      <div className="card overflow-hidden">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-campo-100 bg-campo-50 px-4 py-2.5">
-          <h2 className="text-sm font-semibold text-campo-800">{TITULO[area].nombre}</h2>
-          <span className="text-xs text-campo-500">Cantidad de {TITULO[area].unidad}</span>
-        </div>
-
-        <div className="flex flex-wrap items-end gap-2 border-b border-campo-100 p-3">
-          <label className="text-xs text-campo-600">
-            Actividad
-            <select className="input mt-1 !w-52" value={f.actividad} onChange={(e) => setAdd({ ...add, [area]: { ...f, actividad: e.target.value } })}>
-              {ACTIVIDADES[area].map((a) => (
-                <option key={a}>{a}</option>
-              ))}
-            </select>
-          </label>
-          <label className="text-xs text-campo-600">
-            Cuadro
-            <select className="input mt-1 !w-60" value={f.cuadro} onChange={(e) => setAdd({ ...add, [area]: { ...f, cuadro: e.target.value } })}>
-              <option value="">{f.actividad === "Varios" ? "Sin cuadro (general)" : "— elegir —"}</option>
-              <option value="__todos">Todos los cuadros{campoId ? " del campo" : ""}</option>
-              {cuadrosVisibles.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.campo} · {c.nombre} ({c.ha.toFixed(1)} ha)
-                </option>
-              ))}
-            </select>
-          </label>
-          {f.actividad === "Varios" && (
-            <label className="text-xs text-campo-600">
-              ¿Qué se hace?
-              <input className="input mt-1 !w-56" value={f.detalle} onChange={(e) => setAdd({ ...add, [area]: { ...f, detalle: e.target.value } })} placeholder="Ej. Reparar bordo" />
-            </label>
-          )}
-          <button className="btn-primary !py-2" onClick={() => agregar(area)}>
-            + Agregar
-          </button>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-sm">
-            <thead className="bg-white text-left text-xs text-campo-500">
-              <tr>
-                <th className="px-3 py-2 font-medium">Actividad</th>
-                <th className="px-2 py-2 font-medium">Cuadro</th>
-                {dias.map((d, i) => (
-                  <th key={d} className="px-1 py-2 text-center font-medium">
-                    {DIA_NOMBRES[i]}
-                    <br />
-                    <span className="font-normal text-campo-400">{fechaCorta(d)}</span>
-                  </th>
-                ))}
-                <th className="px-2 py-2 font-medium">Notas</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {filas.map((l) => {
-                const c = l.cuadro_id ? cuadroPorId.get(l.cuadro_id) : null;
-                return (
-                  <tr key={l.id} className="border-t border-campo-50">
-                    <td className="px-3 py-1.5 font-medium text-campo-900">
-                      {l.actividad}
-                      {l.actividad === "Varios" && (
-                        <input className="mt-1 block w-40 rounded border border-campo-200 px-1.5 py-0.5 text-xs font-normal" value={l.detalle ?? ""} placeholder="¿Qué?" onChange={(e) => cambiar(l.id, "detalle", e.target.value)} onBlur={() => guardar(l.id)} />
-                      )}
-                    </td>
-                    <td className="px-2 py-1.5 text-campo-700">
-                      {c ? (
-                        <>
-                          {c.campo} · {c.nombre} <span className="text-xs text-campo-400">{c.ha.toFixed(1)} ha</span>
-                        </>
-                      ) : (
-                        <span className="text-campo-400">General</span>
-                      )}
-                    </td>
-                    {DIA_KEYS.map((k, i) => (
-                      <td key={k} className={`px-1 py-1.5 text-center ${i === 6 ? "bg-campo-50/60" : ""}`}>
-                        <input
-                          type="number"
-                          min={0}
-                          step="0.5"
-                          className={inp}
-                          value={l[k] === 0 ? "" : l[k]}
-                          placeholder="·"
-                          onChange={(e) => cambiar(l.id, k, e.target.value === "" ? 0 : Number(e.target.value))}
-                          onBlur={() => guardar(l.id)}
-                        />
-                      </td>
-                    ))}
-                    <td className="px-2 py-1.5">
-                      <input className="w-40 rounded border border-campo-200 px-1.5 py-1 text-xs" value={l.notas ?? ""} onChange={(e) => cambiar(l.id, "notas", e.target.value)} onBlur={() => guardar(l.id)} />
-                    </td>
-                    <td className="px-2 text-right">
-                      <button className="text-campo-300 hover:text-red-600" title="Quitar" onClick={() => quitar(l)}>
-                        ✕
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-              {filas.length === 0 && (
-                <tr>
-                  <td colSpan={11} className="px-4 py-6 text-center text-campo-400">
-                    Sin actividades planeadas. Agrega una arriba.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-            {filas.length > 0 && (
-              <tfoot>
-                <tr className="border-t border-campo-100 bg-campo-50 font-semibold text-campo-800">
-                  <td className="px-3 py-2" colSpan={2}>
-                    Total por día
-                  </td>
-                  {tot.map((t, i) => (
-                    <td key={i} className="px-1 py-2 text-center">
-                      {t ? (Number.isInteger(t) ? t : t.toFixed(1)) : "—"}
-                    </td>
-                  ))}
-                  <td colSpan={2} />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </div>
+      <td key={d} className={`border-l border-campo-100 p-0 align-top ${d === 6 ? "bg-campo-50/50" : ""}`}>
+        <button className="block min-h-[3.25rem] w-full p-1 text-left hover:bg-campo-100/60" onClick={() => setCelda({ cuadroId, dia: d })}>
+          <span className="flex flex-wrap gap-1">
+            {items.map((l) => (
+              <span key={l.id} className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] leading-tight ${CHIP[l.area]}`} title={l.notas ?? ""}>
+                {l.actividad === "Varios" && l.detalle ? l.detalle : corto(l.actividad)}
+                <b>{cant(Number(l[DIA_KEYS[d]]))}</b>
+              </span>
+            ))}
+            {items.length === 0 && <span className="text-campo-200">+</span>}
+          </span>
+        </button>
+      </td>
     );
   }
 
@@ -410,7 +301,7 @@ export default function PlanSemanalPage() {
             ← Mano de obra
           </a>
           <h1 className="text-2xl font-semibold text-campo-900">Plan semanal</h1>
-          <p className="text-sm text-campo-600">Se arma en la junta del viernes para la semana siguiente: qué maquinaria y cuánta gente va a cada cuadro, día por día.</p>
+          <p className="text-sm text-campo-600">Junta del viernes: toca un día de un cuadro para ponerle maquinaria o gente.</p>
         </div>
         <button className="btn-primary" onClick={descargarPdf}>
           Descargar PDF del plan
@@ -451,9 +342,10 @@ export default function PlanSemanalPage() {
             </button>
           </div>
         </div>
-        <p className="pb-2 text-sm text-campo-700">
-          {fechaCorta(dias[0])} al {fechaCorta(dias[6])}
-        </p>
+        <label className="flex items-center gap-2 pb-2 text-xs text-campo-600">
+          <input type="checkbox" checked={soloConPlan} onChange={(e) => setSoloConPlan(e.target.checked)} />
+          Solo cuadros con plan
+        </label>
         <div className="ml-auto flex flex-wrap gap-2">
           <button className="btn-secondary" onClick={copiarSemanaAnterior}>
             Copiar semana anterior
@@ -464,14 +356,233 @@ export default function PlanSemanalPage() {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-3 text-xs text-campo-600">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-3 w-5 rounded border border-green-300 bg-green-100" /> Mano de obra (personas)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-3 w-5 rounded border border-orange-300 bg-orange-100" /> Maquinaria (equipos)
+        </span>
+        {cargando && <span className="text-campo-400">Cargando…</span>}
+      </div>
+
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {mensaje && <p className="rounded-md bg-campo-50 px-3 py-2 text-sm text-campo-700">{mensaje}</p>}
-      {cargando && <p className="text-sm text-campo-400">Cargando…</p>}
 
-      {tablaArea("MAQUINARIA")}
-      {tablaArea("MANO_OBRA")}
+      <div className="card overflow-x-auto">
+        <table className="w-full min-w-[960px] table-fixed border-collapse text-sm">
+          <colgroup>
+            <col className="w-44" />
+            {dias.map((d) => (
+              <col key={d} />
+            ))}
+          </colgroup>
+          <thead className="sticky top-0 bg-campo-50 text-xs text-campo-600">
+            <tr>
+              <th className="px-3 py-2 text-left font-medium">Cuadro</th>
+              {dias.map((d, i) => (
+                <th key={d} className="border-l border-campo-100 px-1 py-2 text-center font-medium">
+                  {DIA_NOMBRES[i]}
+                  <br />
+                  <span className="font-normal text-campo-400">{fechaCorta(d)}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {filas.map((c) => (
+              <tr key={c.id} className="border-t border-campo-100">
+                <td className="px-3 py-1.5 align-top">
+                  <p className="font-medium text-campo-900">{c.nombre}</p>
+                  <p className="text-xs text-campo-500">
+                    {c.campo} · {c.ha.toFixed(1)} ha
+                  </p>
+                </td>
+                {DIA_KEYS.map((_, d) => celdaUI(c.id, d))}
+              </tr>
+            ))}
+            <tr className="border-t border-campo-100">
+              <td className="px-3 py-1.5 align-top">
+                <p className="font-medium text-campo-900">General / Varios</p>
+                <p className="text-xs text-campo-500">Sin cuadro</p>
+              </td>
+              {DIA_KEYS.map((_, d) => celdaUI(null, d))}
+            </tr>
+            {filas.length === 0 && (
+              <tr>
+                <td colSpan={8} className="px-4 py-6 text-center text-campo-400">
+                  No hay cuadros para este ciclo y campo.
+                </td>
+              </tr>
+            )}
+          </tbody>
+          <tfoot className="text-sm font-semibold">
+            <tr className="border-t-2 border-campo-200 bg-green-50 text-green-900">
+              <td className="px-3 py-2">Total gente</td>
+              {tg.map((t, i) => (
+                <td key={i} className="border-l border-campo-100 px-1 py-2 text-center">
+                  {t ? cant(t) : "—"}
+                </td>
+              ))}
+            </tr>
+            <tr className="bg-orange-50 text-orange-900">
+              <td className="px-3 py-2">Total equipos</td>
+              {te.map((t, i) => (
+                <td key={i} className="border-l border-campo-100 px-1 py-2 text-center">
+                  {t ? cant(t) : "—"}
+                </td>
+              ))}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
 
-      <p className="text-xs text-campo-500">Los cambios se guardan al salir de cada casilla. “Varios” sirve para cualquier otra labor que quieras anotar, con o sin cuadro.</p>
+      {celda && (
+        <PanelCelda
+          cuadro={celda.cuadroId ? cuadroPorId.get(celda.cuadroId) ?? null : null}
+          dia={celda.dia}
+          fecha={dias[celda.dia]}
+          items={itemsDe(celda.cuadroId, celda.dia)}
+          onCerrar={() => setCelda(null)}
+          onCantidad={async (l, valor) => guardarValores({ ...l, [DIA_KEYS[celda.dia]]: valor } as Linea)}
+          onAplicar={(p) => aplicar({ ...p, cuadroId: celda.cuadroId })}
+        />
+      )}
+    </div>
+  );
+}
+
+function PanelCelda({
+  cuadro,
+  dia,
+  fecha,
+  items,
+  onCerrar,
+  onCantidad,
+  onAplicar,
+}: {
+  cuadro: Cuadro | null;
+  dia: number;
+  fecha: string;
+  items: Linea[];
+  onCerrar: () => void;
+  onCantidad: (l: Linea, valor: number) => Promise<void>;
+  onAplicar: (p: { area: Area; actividad: string; detalle: string; cantidad: number; dias: number[]; nota: string }) => Promise<void>;
+}) {
+  const [sel, setSel] = useState("MANO_OBRA|Deshierbe");
+  const [cantidad, setCantidad] = useState("");
+  const [diasSel, setDiasSel] = useState<number[]>([dia]);
+  const [detalle, setDetalle] = useState("");
+  const [nota, setNota] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [area, actividad] = sel.split("|") as [Area, string];
+
+  async function agregar() {
+    setErr(null);
+    const n = Number(cantidad);
+    if (!(n > 0)) return setErr("Escribe cuántas personas o equipos.");
+    if (diasSel.length === 0) return setErr("Elige al menos un día.");
+    if (actividad === "Varios" && !detalle.trim()) return setErr("En “Varios” escribe qué se hace.");
+    await onAplicar({ area, actividad, detalle, cantidad: n, dias: diasSel, nota: nota.trim() });
+    setCantidad("");
+    setDetalle("");
+    setNota("");
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={onCerrar}>
+      <div className="max-h-[90vh] w-full max-w-md overflow-auto rounded-lg bg-white p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-start justify-between">
+          <div>
+            <p className="text-base font-semibold text-campo-900">{cuadro ? `${cuadro.nombre} · ${cuadro.campo}` : "General / Varios"}</p>
+            <p className="text-xs text-campo-500">
+              {DIA_NOMBRES[dia]} {fechaCorta(fecha)}
+              {cuadro && ` · ${cuadro.ha.toFixed(1)} ha`}
+            </p>
+          </div>
+          <button className="text-campo-400 hover:text-campo-700" onClick={onCerrar}>
+            ✕
+          </button>
+        </div>
+
+        <p className="mb-1 text-xs font-medium uppercase tracking-wide text-campo-500">Este día</p>
+        {items.length === 0 && <p className="mb-3 text-sm text-campo-400">Nada planeado todavía.</p>}
+        <div className="mb-4 space-y-1.5">
+          {items.map((l) => (
+            <div key={`${l.id}-${l[DIA_KEYS[dia]]}`} className={`flex items-center gap-2 rounded border px-2 py-1.5 text-sm ${CHIP[l.area]}`}>
+              <span className="flex-1">
+                {l.actividad === "Varios" && l.detalle ? l.detalle : l.actividad}
+                <span className="ml-1 text-[11px] opacity-70">{l.area === "MAQUINARIA" ? "equipos" : "personas"}</span>
+                {l.notas && <span className="block text-[11px] opacity-70">{l.notas}</span>}
+              </span>
+              <input
+                type="number"
+                min={0}
+                step="0.5"
+                className="h-8 w-16 rounded border border-campo-200 bg-white text-center text-campo-900"
+                defaultValue={Number(l[DIA_KEYS[dia]])}
+                onBlur={(e) => {
+                  const v = Number(e.target.value);
+                  if (v !== Number(l[DIA_KEYS[dia]])) onCantidad(l, v > 0 ? v : 0);
+                }}
+              />
+              <button className="text-red-600 hover:underline" title="Quitar de este día" onClick={() => onCantidad(l, 0)}>
+                Quitar
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <p className="mb-1 text-xs font-medium uppercase tracking-wide text-campo-500">Agregar</p>
+        <div className="space-y-2 rounded-md border border-campo-100 bg-campo-50/50 p-3">
+          <select className="input" value={sel} onChange={(e) => setSel(e.target.value)}>
+            <optgroup label="Mano de obra (personas)">
+              {ACTIVIDADES.MANO_OBRA.map((a) => (
+                <option key={a} value={`MANO_OBRA|${a}`}>
+                  {a}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Maquinaria (equipos)">
+              {ACTIVIDADES.MAQUINARIA.map((a) => (
+                <option key={a} value={`MAQUINARIA|${a}`}>
+                  {a}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          {actividad === "Varios" && <input className="input" placeholder="¿Qué se hace?" value={detalle} onChange={(e) => setDetalle(e.target.value)} />}
+          <div className="flex items-center gap-2">
+            <input className="input !w-28" type="number" min={0} step="0.5" placeholder={area === "MAQUINARIA" ? "Equipos" : "Personas"} value={cantidad} onChange={(e) => setCantidad(e.target.value)} />
+            <input className="input" placeholder="Nota (opcional)" value={nota} onChange={(e) => setNota(e.target.value)} />
+          </div>
+          <div>
+            <p className="mb-1 text-xs text-campo-600">Aplicar a estos días:</p>
+            <div className="flex gap-1">
+              {DIA_NOMBRES.map((n, i) => {
+                const on = diasSel.includes(i);
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setDiasSel(on ? diasSel.filter((x) => x !== i) : [...diasSel, i])}
+                    className={`h-9 flex-1 rounded border text-xs font-medium ${on ? (area === "MAQUINARIA" ? "border-orange-500 bg-orange-500 text-white" : "border-green-600 bg-green-600 text-white") : "border-campo-200 bg-white text-campo-600"}`}
+                  >
+                    {n}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {err && <p className="text-xs text-red-600">{err}</p>}
+          <button className="btn-primary w-full" onClick={agregar}>
+            Agregar
+          </button>
+        </div>
+        <button className="btn-secondary mt-3 w-full" onClick={onCerrar}>
+          Listo
+        </button>
+      </div>
     </div>
   );
 }
