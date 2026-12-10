@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { generarPdfPlanDeshierbe } from "@/lib/pdf/planDeshierbe";
 import { fechaLocalHoy } from "@/lib/fechaLocal";
+import { haPorDia, jornalesDeshierbeDia, jornalesMantenimientoDia, REGLA_DESHIERBE } from "@/lib/manoObra/planDeshierbe";
 
 type Opcion = { id: string; label: string };
 
@@ -69,28 +70,25 @@ export default function PlanDeshierbePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cicloId]);
 
-  // Ventana de deshierbe por cuadro: de la fecha de siembra hasta 60
-  // dias despues (una semana antes de cosecha, segun se definio), con
-  // jornales fijos = piso(hectareas), constante todos los dias.
+  // Cuadros con fecha de siembra/trasplante. La gente por día sale de lib/manoObra/planDeshierbe
+  // (6 días de trabajo, 1 persona por ha, redondeo hacia arriba, deshierbe fuerte a los 30 días).
   const cuadrosConVentana = useMemo(() => {
     return programa
       .map((p: any) => {
         const fechaSiembra = p.fecha_real ?? p.fecha_planeada;
         if (!fechaSiembra) return null;
-        const inicio = new Date(fechaSiembra + "T00:00:00");
-        const fin = sumarDias(inicio, 60);
+        const ha = Number(p.hectareas ?? 0);
         return {
           id: p.id,
           campo: p.cuadros?.campos?.nombre ?? "",
           cuadro: p.cuadros?.nombre ?? "",
           cultivo: p.variedades?.cultivos?.nombre ?? "",
-          hectareas: Number(p.hectareas ?? 0),
-          jornales: Math.floor(Number(p.hectareas ?? 0)),
-          inicio,
-          fin,
+          hectareas: ha,
+          fechaSiembra: fechaSiembra as string,
+          jornales: jornalesMantenimientoDia(ha),
         };
       })
-      .filter((c): c is NonNullable<typeof c> => c != null && c.jornales > 0);
+      .filter((c): c is NonNullable<typeof c> => c != null && c.hectareas > 0);
   }, [programa]);
 
   const lunes = useMemo(() => lunesDeLaSemana(fechaReferencia), [fechaReferencia]);
@@ -102,9 +100,13 @@ export default function PlanDeshierbePage() {
   // Plan: por cada dia de la semana, que cuadros necesitan deshierbe y con cuantos jornales
   const planPorDia = useMemo(() => {
     return diasDeLaSemana.map((dia) => {
+      const iso = formatoISO(dia);
       const items = cuadrosConVentana
-        .filter((c) => dia >= c.inicio && dia <= c.fin)
-        .map((c) => ({ campo: c.campo, cuadro: c.cuadro, cultivo: c.cultivo, jornales: c.jornales }));
+        .map((c) => {
+          const j = jornalesDeshierbeDia(c.hectareas, c.fechaSiembra, iso);
+          return { campo: c.campo, cuadro: c.cuadro, cultivo: c.cultivo, jornales: j.total, mant: j.mant, fuerte: j.fuerte, haDia: haPorDia(c.hectareas) };
+        })
+        .filter((it) => it.jornales > 0);
       return { fecha: dia, items };
     });
   }, [diasDeLaSemana, cuadrosConVentana]);
@@ -154,7 +156,7 @@ export default function PlanDeshierbePage() {
       semanaLabel: `${formatoISO(lunes)} a ${formatoISO(sumarDias(lunes, 6))}`,
       dias: planPorDia.map((d, i) => ({
         etiqueta: `${DIAS_SEMANA[i]} ${formatoISO(d.fecha).slice(8, 10)}/${formatoISO(d.fecha).slice(5, 7)}`,
-        items: d.items,
+        items: d.items.map((it) => ({ campo: it.campo, cuadro: it.cuadro, cultivo: it.cultivo, jornales: it.jornales, nota: it.fuerte > 0 ? `${it.mant} mantenimiento + ${it.fuerte} deshierbe fuerte (agribon)` : `${it.haDia.toFixed(2)} ha`, })),
       })),
     });
   }
@@ -163,8 +165,9 @@ export default function PlanDeshierbePage() {
     <div>
       <h1 className="text-2xl font-semibold text-campo-900">Plan de deshierbe</h1>
       <p className="mb-6 text-sm text-campo-600">
-        1 jornal fijo por hectárea (redondeado hacia abajo) desde el día de siembra hasta 60 días después,
-        constante todos los días de esa ventana.
+        Se trabajan 6 días a la semana (domingo no): hectáreas ÷ 6 por día, una persona por hectárea y redondeo hacia arriba
+        (10 ha → 1.67 ha/día → 2 personas). Corre del trasplante a 60 días después. A los 30 días (al quitar el agribon) hay un
+        deshierbe fuerte de {REGLA_DESHIERBE.jornalesHaFuerte} jornales por hectárea repartido en 6 días.
       </p>
 
       {error && (
@@ -221,15 +224,13 @@ export default function PlanDeshierbePage() {
                   <th className="px-4 py-2">Cuadro</th>
                   <th className="px-4 py-2">Cultivo</th>
                   <th className="px-4 py-2">Jornales plan</th>
+                  <th className="px-4 py-2">Detalle</th>
                   <th className="px-4 py-2">Jornales reales</th>
                 </tr>
               </thead>
               <tbody>
                 {dia.items.map((item, j) => {
-                  const cuadroCompleto = cuadrosConVentana.find(
-                    (c) => c.campo === item.campo && c.cuadro === item.cuadro
-                  );
-                  const programaOriginal = programa.find(
+                                    const programaOriginal = programa.find(
                     (p) =>
                       p.cuadros?.campos?.nombre === item.campo && p.cuadros?.nombre === item.cuadro
                   );
@@ -242,6 +243,13 @@ export default function PlanDeshierbePage() {
                       <td className="px-4 py-2 text-campo-800">{item.cuadro}</td>
                       <td className="px-4 py-2 text-campo-800">{item.cultivo}</td>
                       <td className="px-4 py-2 text-campo-800">{item.jornales}</td>
+                      <td className="px-4 py-2 text-xs text-campo-600">
+                        {item.fuerte > 0 ? (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">{item.mant} mant. + {item.fuerte} fuerte (agribon)</span>
+                        ) : (
+                          `${item.haDia.toFixed(2)} ha/día`
+                        )}
+                      </td>
                       <td className="px-4 py-2 text-campo-800">
                         {real > 0 ? (
                           <span className={real === item.jornales ? "text-campo-700" : "text-tierra-600"}>

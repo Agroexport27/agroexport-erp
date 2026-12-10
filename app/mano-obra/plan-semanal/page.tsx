@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { generarPdfPlanSemanal } from "@/lib/pdf/planSemanal";
 import { fechaLocalHoy } from "@/lib/fechaLocal";
+import { haPorDia, jornalesDeshierbeDia, jornalesMantenimientoDia, REGLA_DESHIERBE } from "@/lib/manoObra/planDeshierbe";
 
 type Opcion = { id: string; label: string };
 
@@ -140,17 +141,27 @@ export default function PlanSemanalPage() {
     [semanaInicio]
   );
 
+  const nombreActividad = actividadesOpciones.find((a) => a.id === actividadId)?.label ?? "";
+  const esDeshierbe = nombreActividad.toUpperCase().includes("DESHIERBE");
+
+  // Deshierbe: regla de 6 días de trabajo, 1 persona por hectárea/día, redondeo hacia arriba,
+  // domingo descansa y un deshierbe fuerte a los 30 días. Otras actividades conservan el cálculo anterior.
   const planPorCuadro = useMemo(() => {
     return cuadrosPrograma
       .map((c) => {
-        const fechaCorte = sumarDias(c.fechaInicio, 60);
-        const jornales = Math.floor(c.hectareas);
-        const diasActivos = diasDeLaSemana.map((dia) => dia >= c.fechaInicio && dia <= fechaCorte);
-        const activoAlgunDia = diasActivos.some(Boolean);
-        return { ...c, jornales, diasActivos, fechaCorte, activoAlgunDia };
+        const fechaCorte = sumarDias(c.fechaInicio, REGLA_DESHIERBE.ventanaDias);
+        const porDia = diasDeLaSemana.map((dia) => {
+          if (esDeshierbe) return jornalesDeshierbeDia(c.hectareas, c.fechaInicio, dia);
+          const activo = dia >= c.fechaInicio && dia <= fechaCorte;
+          const n = activo ? Math.floor(c.hectareas) : 0;
+          return { mant: n, fuerte: 0, total: n };
+        });
+        const jornales = esDeshierbe ? jornalesMantenimientoDia(c.hectareas) : Math.floor(c.hectareas);
+        const activoAlgunDia = porDia.some((d) => d.total > 0);
+        return { ...c, jornales, porDia, fechaCorte, activoAlgunDia, haDia: haPorDia(c.hectareas) };
       })
-      .filter((c) => c.activoAlgunDia && c.jornales > 0);
-  }, [cuadrosPrograma, diasDeLaSemana]);
+      .filter((c) => c.activoAlgunDia);
+  }, [cuadrosPrograma, diasDeLaSemana, esDeshierbe]);
 
   const realesPorCuadroFecha = useMemo(() => {
     const conteos = new Map<string, number>();
@@ -162,30 +173,36 @@ export default function PlanSemanalPage() {
   }, [registrosReales]);
 
   function descargarPdf() {
-    const nombreActividad = actividadesOpciones.find((a) => a.id === actividadId)?.label ?? "Actividad";
     generarPdfPlanSemanal({
-      actividad: nombreActividad,
+      actividad: nombreActividad || "Actividad",
       semanaInicio,
       dias: diasDeLaSemana,
       filas: planPorCuadro.map((c) => ({
         campo: c.campoNombre,
         cuadro: c.cuadroNombre,
         jornales: c.jornales,
-        diasActivos: c.diasActivos,
+        mantPorDia: c.porDia.map((d) => d.mant),
+        fuertePorDia: c.porDia.map((d) => d.fuerte),
       })),
     });
   }
 
-  const totalPorDia = diasDeLaSemana.map((_, i) =>
-    planPorCuadro.reduce((s, c) => s + (c.diasActivos[i] ? c.jornales : 0), 0)
-  );
+  const totalPorDia = diasDeLaSemana.map((_, i) => planPorCuadro.reduce((s, c) => s + c.porDia[i].total, 0));
 
   return (
     <div>
       <h1 className="text-2xl font-semibold text-campo-900">Plan semanal de labores</h1>
       <p className="mb-6 text-sm text-campo-600">
-        Calcula cuántos jornales entran cada día a cada cuadro (1 jornal/ha, redondeado hacia abajo,
-        fijo desde que se planta hasta 60 días después).
+        {esDeshierbe ? (
+          <>
+            Deshierbe: se trabajan 6 días a la semana (domingo no) y cada cuadro se recorre completo en esos 6 días, así que
+            la vuelta regresa al octavo día. Hectáreas por día = hectáreas ÷ 6; una persona limpia 1 ha por día, y se redondea
+            hacia arriba (ej. 10 ha → 1.67 ha/día → 2 personas). A los 30 días del trasplante (al quitar el agribon) hay un
+            deshierbe fuerte de {REGLA_DESHIERBE.jornalesHaFuerte} jornales por hectárea, repartido en 6 días y sumado al mantenimiento.
+          </>
+        ) : (
+          "Calcula cuántos jornales entran cada día a cada cuadro (1 jornal/ha, redondeado hacia abajo, fijo desde que se planta hasta 60 días después)."
+        )}
       </p>
 
       {error && (
@@ -243,6 +260,7 @@ export default function PlanSemanalPage() {
               <th className="px-3 py-2">Campo</th>
               <th className="px-3 py-2">Cuadro</th>
               <th className="px-3 py-2">Cultivo</th>
+              {esDeshierbe && <th className="px-3 py-2">Ha/día</th>}
               <th className="px-3 py-2">Jornales/día</th>
               {DIAS_SEMANA.map((d, i) => (
                 <th key={d} className="px-3 py-2 text-center">
@@ -255,26 +273,32 @@ export default function PlanSemanalPage() {
           </thead>
           <tbody>
             {planPorCuadro.length === 0 && (
-              <tr><td className="px-3 py-4 text-campo-400" colSpan={11}>Sin cuadros activos esta semana.</td></tr>
+              <tr><td className="px-3 py-4 text-campo-400" colSpan={12}>Sin cuadros activos esta semana.</td></tr>
             )}
             {planPorCuadro.map((c) => (
               <tr key={c.cuadroId} className="border-t border-campo-50">
                 <td className="px-3 py-2 text-campo-800">{c.campoNombre}</td>
                 <td className="px-3 py-2 text-campo-800">{c.cuadroNombre}</td>
                 <td className="px-3 py-2 text-campo-600">{c.cultivoNombre}</td>
+                {esDeshierbe && <td className="px-3 py-2 text-campo-600">{c.haDia.toFixed(2)}</td>}
                 <td className="px-3 py-2 font-medium text-campo-800">{c.jornales}</td>
-                {c.diasActivos.map((activo, i) => {
+                {c.porDia.map((pd, i) => {
                   const key = `${c.cuadroId}__${diasDeLaSemana[i]}`;
                   const real = realesPorCuadroFecha.get(key);
                   return (
                     <td key={i} className="px-3 py-2 text-center">
-                      {activo ? (
+                      {pd.total > 0 ? (
                         <div>
-                          <span className="text-campo-800">{c.jornales}</span>
+                          <span className="text-campo-800">{pd.total}</span>
+                          {pd.fuerte > 0 && (
+                            <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800" title={`${pd.mant} de mantenimiento + ${pd.fuerte} de deshierbe fuerte (agribon)`}>
+                              +{pd.fuerte} fuerte
+                            </span>
+                          )}
                           {real !== undefined && (
                             <span
                               className={`ml-1 text-[10px] ${
-                                real >= c.jornales ? "text-campo-500" : "text-tierra-600"
+                                real >= pd.total ? "text-campo-500" : "text-tierra-600"
                               }`}
                             >
                               (real: {real})
@@ -293,7 +317,7 @@ export default function PlanSemanalPage() {
           {planPorCuadro.length > 0 && (
             <tfoot>
               <tr className="border-t border-campo-100 bg-campo-50 font-medium">
-                <td className="px-3 py-2 text-campo-800" colSpan={4}>Total jornales/día</td>
+                <td className="px-3 py-2 text-campo-800" colSpan={esDeshierbe ? 5 : 4}>Total jornales/día</td>
                 {totalPorDia.map((t, i) => (
                   <td key={i} className="px-3 py-2 text-center text-campo-800">{t || "—"}</td>
                 ))}

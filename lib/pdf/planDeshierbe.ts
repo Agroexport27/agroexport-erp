@@ -1,7 +1,7 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
-export type ItemPlanDeshierbe = { campo: string; cuadro: string; cultivo: string; jornales: number };
+export type ItemPlanDeshierbe = { campo: string; cuadro: string; cultivo: string; jornales: number; nota?: string };
 export type DiaPlanDeshierbe = { etiqueta: string; items: ItemPlanDeshierbe[] };
 
 export function generarPdfPlanDeshierbe({
@@ -39,11 +39,11 @@ export function generarPdfPlanDeshierbe({
 
     autoTable(doc, {
       startY: y + 2,
-      head: [["Campo", "Cuadro", "Cultivo", "Jornales"]],
-      body: dia.items.map((it) => [it.campo, it.cuadro, it.cultivo, String(it.jornales)]),
+      head: [["Campo", "Cuadro", "Cultivo", "Jornales", "Detalle"]],
+      body: dia.items.map((it) => [it.campo, it.cuadro, it.cultivo, String(it.jornales), it.nota ?? ""]),
       styles: { fontSize: 8 },
       headStyles: { fillColor: [92, 140, 58] },
-      foot: [["", "", "TOTAL", String(dia.items.reduce((s, it) => s + it.jornales, 0))]],
+      foot: [["", "", "TOTAL", String(dia.items.reduce((s, it) => s + it.jornales, 0)), ""]],
       footStyles: { fillColor: [240, 226, 206], textColor: [61, 61, 58] },
     });
     y = (doc as any).lastAutoTable.finalY + 8;

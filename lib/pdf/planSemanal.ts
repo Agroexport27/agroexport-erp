@@ -4,8 +4,9 @@ import autoTable from "jspdf-autotable";
 export type FilaPlanSemanal = {
   campo: string;
   cuadro: string;
-  jornales: number;
-  diasActivos: boolean[];
+  jornales: number; // personas por día de mantenimiento
+  mantPorDia: number[];
+  fuertePorDia: number[]; // deshierbe fuerte (agribon), 0 si no aplica
 };
 
 const DIAS = ["Lunes", "Martes", "Miercoles", "Jueves", "Viernes", "Sabado", "Domingo"];
@@ -35,10 +36,14 @@ export function generarPdfPlanSemanal({
     f.campo,
     f.cuadro,
     String(f.jornales),
-    ...f.diasActivos.map((activo) => (activo ? String(f.jornales) : "-")),
+    ...f.mantPorDia.map((m, i) => {
+      const fu = f.fuertePorDia[i] ?? 0;
+      if (m + fu === 0) return "-";
+      return fu > 0 ? `${m + fu} (${m}+${fu} fuerte)` : String(m);
+    }),
   ]);
 
-  const totalPorDia = dias.map((_, i) => filas.reduce((s, f) => s + (f.diasActivos[i] ? f.jornales : 0), 0));
+  const totalPorDia = dias.map((_, i) => filas.reduce((s, f) => s + (f.mantPorDia[i] ?? 0) + (f.fuertePorDia[i] ?? 0), 0));
 
   autoTable(doc, {
     startY: 32,
