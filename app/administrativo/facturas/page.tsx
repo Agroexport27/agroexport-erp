@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { dinero, fechaMx, norm } from "@/lib/administrativo";
 import { fechaLocalHoy } from "@/lib/fechaLocal";
@@ -29,6 +29,8 @@ export default function FacturasPage() {
   const [provs, setProvs] = useState<Record<string, string>>({});
   const [ocPorFactura, setOcPorFactura] = useState<Record<string, { id: string; folio: string }[]>>({});
   const [ocsSin, setOcsSin] = useState<any[]>([]);
+  const [lineasOc, setLineasOc] = useState<Record<string, any[]>>({});
+  const [ocAbierta, setOcAbierta] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<"TODAS" | "PENDIENTE" | "ABONADA" | "LIQUIDADA" | "VENCIDAS">("TODAS");
   const [busqueda, setBusqueda] = useState("");
   const [abierta, setAbierta] = useState<string | null>(null);
@@ -48,7 +50,7 @@ export default function FacturasPage() {
       traerTodo((d, h) =>
         supabase
           .from("adm_ordenes_compra")
-          .select("id, folio, fecha, proveedor_id, proveedor_nombre, total, moneda, estatus")
+          .select("id, folio, fecha, proveedor_id, proveedor_nombre, subtotal, iva, total, moneda, estatus, solicitante, condiciones_pago, notas")
           .neq("estatus", "CANCELADA")
           .order("fecha", { ascending: false })
           .order("id")
@@ -65,7 +67,19 @@ export default function FacturasPage() {
       ligadas.add(l.oc_id);
     }
     setOcPorFactura(m);
-    setOcsSin(((oRes.data ?? []) as any[]).filter((o) => !ligadas.has(o.id)));
+    const sin = ((oRes.data ?? []) as any[]).filter((o) => !ligadas.has(o.id));
+    setOcsSin(sin);
+    // conceptos de las OC sin factura (para ver el desglose al picarle)
+    const mapaL: Record<string, any[]> = {};
+    for (let i = 0; i < sin.length; i += 80) {
+      const { data: lin } = await supabase
+        .from("adm_oc_lineas")
+        .select("id, oc_id, descripcion, cantidad, unidad, precio_unitario, cantidad_recibida, orden")
+        .in("oc_id", sin.slice(i, i + 80).map((o) => o.id))
+        .order("orden");
+      for (const l of (lin ?? []) as any[]) (mapaL[l.oc_id] = mapaL[l.oc_id] ?? []).push(l);
+    }
+    setLineasOc(mapaL);
     setLoading(false);
   }
   useEffect(() => {
@@ -277,25 +291,86 @@ export default function FacturasPage() {
               </tr>
             </thead>
             <tbody>
-              {sinVisibles.map((o) => (
-                <tr key={o.id} className="border-t border-campo-50">
-                  <td className="px-4 py-2 font-medium">
-                    <a className="hover:underline" href={`/administrativo/ordenes/${o.id}`}>
-                      {o.folio}
-                    </a>
-                  </td>
-                  <td className="px-2 py-2">{fechaMx(o.fecha)}</td>
-                  <td className="px-2 py-2">{o.proveedor_nombre ?? "—"}</td>
-                  <td className="px-2 py-2 text-xs">{o.estatus}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{dinero(Number(o.total), o.moneda)}</td>
-                  <td className="px-2 py-2 text-right tabular-nums text-campo-500">{o.fecha ? diasEntre(o.fecha, hoy) : "—"}</td>
-                  <td className="px-2 py-2 text-right">
-                    <button className="btn-secondary !py-1 text-xs" onClick={() => (setForm({ inicial: { proveedor_id: o.proveedor_id ?? undefined, oc_id: o.id } }), window.scrollTo({ top: 0, behavior: "smooth" }))}>
-                      Registrar factura
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {sinVisibles.map((o) => {
+                const abierta = ocAbierta === o.id;
+                const lineas = lineasOc[o.id] ?? [];
+                return (
+                  <Fragment key={o.id}>
+                    <tr className="cursor-pointer border-t border-campo-50 hover:bg-campo-50" onClick={() => setOcAbierta(abierta ? null : o.id)}>
+                      <td className="px-4 py-2 font-medium">
+                        <span className="mr-1.5 inline-block w-3 text-campo-400">{abierta ? "▾" : "▸"}</span>
+                        <a className="hover:underline" href={`/administrativo/ordenes/${o.id}`} onClick={(e) => e.stopPropagation()}>
+                          {o.folio}
+                        </a>
+                      </td>
+                      <td className="px-2 py-2">{fechaMx(o.fecha)}</td>
+                      <td className="px-2 py-2">{o.proveedor_nombre ?? "—"}</td>
+                      <td className="px-2 py-2 text-xs">{o.estatus}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{dinero(Number(o.total), o.moneda)}</td>
+                      <td className="px-2 py-2 text-right tabular-nums text-campo-500">{o.fecha ? diasEntre(o.fecha, hoy) : "—"}</td>
+                      <td className="px-2 py-2 text-right">
+                        <button
+                          className="btn-secondary !py-1 text-xs"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setForm({ inicial: { proveedor_id: o.proveedor_id ?? undefined, oc_id: o.id } });
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                        >
+                          Registrar factura
+                        </button>
+                      </td>
+                    </tr>
+                    {abierta && (
+                      <tr className="bg-campo-50/50">
+                        <td colSpan={7} className="px-4 pb-3 pt-1">
+                          <table className="w-full text-xs">
+                            <thead className="text-left text-campo-500">
+                              <tr>
+                                <th className="py-1 pr-2 font-medium">Concepto</th>
+                                <th className="px-2 py-1 text-right font-medium">Cantidad</th>
+                                <th className="px-2 py-1 text-right font-medium">Recibido</th>
+                                <th className="px-2 py-1 text-right font-medium">Precio</th>
+                                <th className="py-1 pl-2 text-right font-medium">Importe</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {lineas.map((l) => (
+                                <tr key={l.id} className="border-t border-campo-100">
+                                  <td className="py-1 pr-2 text-campo-800">{l.descripcion}</td>
+                                  <td className="px-2 py-1 text-right tabular-nums">
+                                    {Number(l.cantidad).toLocaleString("es-MX")} {l.unidad ?? ""}
+                                  </td>
+                                  <td className="px-2 py-1 text-right tabular-nums text-campo-600">{Number(l.cantidad_recibida ?? 0).toLocaleString("es-MX")}</td>
+                                  <td className="px-2 py-1 text-right tabular-nums">{dinero(Number(l.precio_unitario) || 0, o.moneda)}</td>
+                                  <td className="py-1 pl-2 text-right tabular-nums">{dinero((Number(l.cantidad) || 0) * (Number(l.precio_unitario) || 0), o.moneda)}</td>
+                                </tr>
+                              ))}
+                              {lineas.length === 0 && (
+                                <tr>
+                                  <td colSpan={5} className="py-2 text-campo-500">
+                                    Esta orden no tiene conceptos capturados.
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                          <p className="mt-1.5 text-right text-xs text-campo-600">
+                            Subtotal {dinero(Number(o.subtotal), o.moneda)} · IVA {dinero(Number(o.iva), o.moneda)} · <b className="text-campo-900">Total {dinero(Number(o.total), o.moneda)}</b>
+                          </p>
+                          {(o.solicitante || o.condiciones_pago || o.notas) && (
+                            <p className="text-xs text-campo-500">
+                              {o.solicitante && <>Solicitó: {o.solicitante}. </>}
+                              {o.condiciones_pago && <>Condiciones: {o.condiciones_pago}. </>}
+                              {o.notas && <>Notas: {o.notas}</>}
+                            </p>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
               {sinVisibles.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-campo-500">
