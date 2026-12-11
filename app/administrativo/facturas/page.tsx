@@ -50,7 +50,7 @@ export default function FacturasPage() {
       traerTodo((d, h) =>
         supabase
           .from("adm_ordenes_compra")
-          .select("id, folio, fecha, proveedor_id, proveedor_nombre, subtotal, iva, total, moneda, estatus, solicitante, condiciones_pago, notas")
+          .select("id, folio, fecha, proveedor_id, proveedor_nombre, subtotal, ieps, iva, total, moneda, estatus, solicitante, condiciones_pago, notas")
           .neq("estatus", "CANCELADA")
           .order("fecha", { ascending: false })
           .order("id")
@@ -356,7 +356,7 @@ export default function FacturasPage() {
                             </tbody>
                           </table>
                           <p className="mt-1.5 text-right text-xs text-campo-600">
-                            Subtotal {dinero(Number(o.subtotal), o.moneda)} · IVA {dinero(Number(o.iva), o.moneda)} · <b className="text-campo-900">Total {dinero(Number(o.total), o.moneda)}</b>
+                            Subtotal {dinero(Number(o.subtotal), o.moneda)} · {Number(o.ieps) > 0 && <>IEPS {dinero(Number(o.ieps), o.moneda)} · </>}IVA {dinero(Number(o.iva), o.moneda)} · <b className="text-campo-900">Total {dinero(Number(o.total), o.moneda)}</b>
                           </p>
                           {(o.solicitante || o.condiciones_pago || o.notas) && (
                             <p className="text-xs text-campo-500">

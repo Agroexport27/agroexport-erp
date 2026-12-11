@@ -4,14 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import LineasEditor from "@/components/administrativo/LineasEditor";
-import {
-  ItemCatalogo,
-  LineaUI,
-  cargarCatalogoCompras,
-  dinero,
-  fechaMx,
-  uid,
-} from "@/lib/administrativo";
+import { ItemCatalogo, LineaUI, cargarCatalogoCompras, dinero, fechaMx, uid, totalesOc } from "@/lib/administrativo";
 import { generarPdfOrdenCompra } from "@/lib/pdf/ordenCompra";
 import { fechaLocalHoy } from "@/lib/fechaLocal";
 
@@ -125,10 +118,8 @@ export default function OrdenCompraPage() {
 
   const totales = useMemo(() => {
     const subtotal = lineas.reduce((s, l) => s + (parseFloat(l.cantidad) || 0) * (parseFloat(l.precio) || 0), 0);
-    const ivaPct = Number(oc?.iva_pct ?? 0);
-    const iva = subtotal * (ivaPct / 100);
-    return { subtotal, iva, total: subtotal + iva };
-  }, [lineas, oc?.iva_pct]);
+    return totalesOc(subtotal, Number(oc?.iva_pct ?? 0), Number(oc?.ieps_pct ?? 0));
+  }, [lineas, oc?.iva_pct, oc?.ieps_pct]);
 
   async function guardar(): Promise<boolean> {
     setError(null);
@@ -151,7 +142,9 @@ export default function OrdenCompraPage() {
         condiciones_pago: oc.condiciones_pago || null,
         moneda: oc.moneda || "MXN",
         iva_pct: Number(oc.iva_pct) || 0,
+        ieps_pct: Number(oc.ieps_pct) || 0,
         subtotal: totales.subtotal,
+        ieps: totales.ieps,
         iva: totales.iva,
         total: totales.total,
         notas: oc.notas || null,
@@ -243,6 +236,7 @@ export default function OrdenCompraPage() {
       condicionesPago: oc.condiciones_pago,
       moneda: oc.moneda,
       ivaPct: Number(oc.iva_pct) || 0,
+      iepsPct: Number(oc.ieps_pct) || 0,
       notas: oc.notas,
       autorizo,
       autorizoFecha: oc.autorizada_at ? String(oc.autorizada_at).slice(0, 10) : null,
@@ -411,7 +405,23 @@ export default function OrdenCompraPage() {
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-campo-600">IVA %</label>
-            <input type="number" step="any" className="input" value={oc.iva_pct ?? 0} onChange={(e) => set("iva_pct", e.target.value)} />
+            <input type="number" step="any" list="opciones-iva" className="input" value={oc.iva_pct ?? 0} onChange={(e) => set("iva_pct", e.target.value)} />
+            <datalist id="opciones-iva">
+              <option value="16" />
+              <option value="8" />
+              <option value="0" />
+            </datalist>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-campo-600">IEPS % (agroquímicos)</label>
+            <input type="number" step="any" list="opciones-ieps" className="input" value={oc.ieps_pct ?? 0} onChange={(e) => set("ieps_pct", e.target.value)} />
+            <datalist id="opciones-ieps">
+              <option value="0" />
+              <option value="3" />
+              <option value="6" />
+              <option value="7" />
+              <option value="9" />
+            </datalist>
           </div>
           <div className="sm:col-span-2 md:col-span-4">
             <label className="mb-1 block text-xs font-medium text-campo-600">Notas</label>
@@ -425,6 +435,7 @@ export default function OrdenCompraPage() {
         <LineasEditor lineas={lineas} onChange={setLineas} catalogo={catalogo} conPrecio moneda={oc.moneda} sinAgregar={!!oc.solicitud_id} />
         <div className="mt-3 flex flex-col items-end text-sm text-campo-700">
           <span>Subtotal: {dinero(totales.subtotal, oc.moneda)}</span>
+          {(Number(oc.ieps_pct) || 0) > 0 && <span>IEPS ({Number(oc.ieps_pct) || 0}%): {dinero(totales.ieps, oc.moneda)}</span>}
           <span>IVA ({Number(oc.iva_pct) || 0}%): {dinero(totales.iva, oc.moneda)}</span>
           <span className="font-semibold text-campo-900">Total: {dinero(totales.total, oc.moneda)}</span>
         </div>

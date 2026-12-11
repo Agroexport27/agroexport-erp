@@ -111,6 +111,7 @@ export default function OrdenesCompraPage() {
       condicionesPago: o.condiciones_pago,
       moneda: o.moneda,
       ivaPct: Number(o.iva_pct) || 0,
+      iepsPct: Number(o.ieps_pct) || 0,
       notas: o.notas,
       autorizo: o.autorizada_nombre ?? null,
       autorizoFecha: o.autorizada_at ? String(o.autorizada_at).slice(0, 10) : null,
@@ -376,7 +377,9 @@ export default function OrdenesCompraPage() {
                   </table>
                 </div>
                 <p className="mt-1 text-right text-xs text-campo-600">
-                  Subtotal {dinero(Number(o.subtotal), o.moneda)} · IVA {dinero(Number(o.iva), o.moneda)} ·{" "}
+                  Subtotal {dinero(Number(o.subtotal), o.moneda)} ·{" "}
+                  {Number(o.ieps) > 0 && <>IEPS {dinero(Number(o.ieps), o.moneda)} · </>}
+                  IVA {dinero(Number(o.iva), o.moneda)} ·{" "}
                   <b>Total {dinero(Number(o.total), o.moneda)}</b>
                 </p>
 
