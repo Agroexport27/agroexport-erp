@@ -1,6 +1,6 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import { EMPRESA, dinero, fechaMx } from "@/lib/administrativo";
+import { EMPRESA, dinero, fechaMx, totalesOc } from "@/lib/administrativo";
 import { LOGO_AGROEXPORT_ALTO_PX, LOGO_AGROEXPORT_ANCHO_PX, LOGO_AGROEXPORT_JPEG } from "@/lib/pdf/logoAgroexport";
 
 export type OrdenCompraPdf = {
@@ -16,6 +16,7 @@ export type OrdenCompraPdf = {
   condicionesPago?: string | null;
   moneda: string;
   ivaPct: number;
+  iepsPct?: number;
   notas?: string | null;
   autorizo?: string | null;
   autorizoFecha?: string | null;
@@ -100,8 +101,8 @@ export function generarPdfOrdenCompra(oc: OrdenCompraPdf) {
 
   // Conceptos
   const subtotal = oc.lineas.reduce((s, l) => s + l.cantidad * l.precio, 0);
-  const iva = subtotal * (oc.ivaPct / 100);
-  const total = subtotal + iva;
+  const { subtotal: subRed, ieps, iva, total } = totalesOc(subtotal, oc.ivaPct, oc.iepsPct ?? 0);
+  const conIeps = (oc.iepsPct ?? 0) > 0;
   const fmt = (n: number) => n.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   autoTable(doc, {
@@ -134,13 +135,21 @@ export function generarPdfOrdenCompra(oc: OrdenCompraPdf) {
   }
   doc.setFontSize(9);
   const xTot = W - 14 - 70;
-  doc.text("Subtotal:", xTot, y);
-  doc.text(dinero(subtotal, oc.moneda), W - 14, y, { align: "right" });
-  doc.text(`IVA (${oc.ivaPct}%):`, xTot, y + 5);
-  doc.text(dinero(iva, oc.moneda), W - 14, y + 5, { align: "right" });
+  let yy = y;
+  doc.text("Subtotal:", xTot, yy);
+  doc.text(dinero(subRed, oc.moneda), W - 14, yy, { align: "right" });
+  if (conIeps) {
+    yy += 5;
+    doc.text(`IEPS (${oc.iepsPct}%):`, xTot, yy);
+    doc.text(dinero(ieps, oc.moneda), W - 14, yy, { align: "right" });
+  }
+  yy += 5;
+  doc.text(`IVA (${oc.ivaPct}%):`, xTot, yy);
+  doc.text(dinero(iva, oc.moneda), W - 14, yy, { align: "right" });
+  yy += 6;
   doc.setFont("helvetica", "bold");
-  doc.text("TOTAL:", xTot, y + 11);
-  doc.text(dinero(total, oc.moneda), W - 14, y + 11, { align: "right" });
+  doc.text("TOTAL:", xTot, yy);
+  doc.text(dinero(total, oc.moneda), W - 14, yy, { align: "right" });
   doc.setFont("helvetica", "normal");
 
   if (oc.notas) {

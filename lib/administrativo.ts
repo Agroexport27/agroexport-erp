@@ -168,3 +168,12 @@ export const SOLICITANTES = [
   "ALMA AVENDAÑO",
 ];
 export const CULTIVO_GENERAL = "GENERAL";
+
+/** Totales de una OC: IEPS sobre el subtotal; el IVA (si aplica) se calcula sobre subtotal + IEPS. */
+export function totalesOc(subtotal: number, ivaPct: number, iepsPct: number) {
+  const r = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const sub = r(subtotal);
+  const ieps = r(sub * (iepsPct / 100));
+  const iva = r((sub + ieps) * (ivaPct / 100));
+  return { subtotal: sub, ieps, iva, total: r(sub + ieps + iva) };
+}
