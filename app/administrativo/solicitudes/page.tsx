@@ -283,7 +283,7 @@ export default function SolicitudesPage() {
             </div>
             {abierta === s.id && (
               <div className="border-t border-campo-100 bg-campo-50/40 px-4 py-2 text-sm">
-                {s.uso && <p className="text-campo-700"><b>Uso:</b> {s.uso}</p>}
+                {s.uso && <p className="text-campo-700"><b>Cultivo:</b> {s.uso}</p>}
                 {s.notas && <p className="text-campo-700"><b>Notas:</b> {s.notas}</p>}
                 {s.estatus !== "PENDIENTE" && (
                   <p className="text-xs text-campo-500">

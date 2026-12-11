@@ -66,7 +66,7 @@ export function generarPdfSolicitudCompra(sol: SolicitudCompraPdf) {
   const datos: [string, string][] = [
     ["Solicita", sol.solicitante || "—"],
     ["Campo", sol.campo || "—"],
-    ["Para qué / dónde se usa", sol.uso || "—"],
+    ["Cultivo", sol.uso || "—"],
   ];
   let yy = yBloque + 6;
   for (const [k, v] of datos) {

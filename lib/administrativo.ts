@@ -156,3 +156,15 @@ export function blobABase64(blob: Blob): Promise<string> {
     r.readAsDataURL(blob);
   });
 }
+
+// Personas autorizadas para solicitar compras
+export const SOLICITANTES = [
+  "ING. ADRIAN BARRERA",
+  "ING. MAURILIO PITA",
+  "ING. DIONISIO BARRERA",
+  "NABOR LOPEZ",
+  "MARIA ANGELES",
+  "AGUSTIN GARCIA",
+  "ALMA AVENDAÑO",
+];
+export const CULTIVO_GENERAL = "GENERAL";

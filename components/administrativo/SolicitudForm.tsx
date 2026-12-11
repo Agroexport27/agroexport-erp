@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import LineasEditor from "./LineasEditor";
-import { ItemCatalogo, LineaUI, cargarCatalogoCompras, lineaVacia, uid } from "@/lib/administrativo";
+import { CULTIVO_GENERAL, ItemCatalogo, LineaUI, SOLICITANTES, cargarCatalogoCompras, lineaVacia, uid } from "@/lib/administrativo";
 import { fechaLocalHoy } from "@/lib/fechaLocal";
 
 // Captura / edición de una solicitud de compra (a mano).
@@ -19,6 +19,7 @@ export default function SolicitudForm({
   const supabase = createClient();
   const [catalogo, setCatalogo] = useState<ItemCatalogo[]>([]);
   const [campos, setCampos] = useState<{ id: string; nombre: string }[]>([]);
+  const [cultivos, setCultivos] = useState<string[]>([]);
 
   const [fecha, setFecha] = useState(solicitud?.fecha ?? fechaLocalHoy());
   const [solicitante, setSolicitante] = useState(solicitud?.solicitante ?? "");
@@ -41,6 +42,11 @@ export default function SolicitudForm({
       .eq("activo", true)
       .order("nombre")
       .then(({ data }) => setCampos(data ?? []));
+    supabase
+      .from("cultivos")
+      .select("nombre")
+      .order("nombre")
+      .then(({ data }) => setCultivos((data ?? []).map((c: any) => c.nombre).filter((n: string) => n && n !== "Solarizado")));
     if (solicitud?.id) {
       supabase
         .from("adm_solicitud_lineas")
@@ -69,6 +75,14 @@ export default function SolicitudForm({
 
   async function guardar() {
     setError(null);
+    if (!solicitante) {
+      setError("Elige quién solicita.");
+      return;
+    }
+    if (!uso) {
+      setError("Elige el cultivo (o General).");
+      return;
+    }
     const validas = lineas.filter((l) => l.descripcion.trim());
     if (validas.length === 0) {
       setError("Agrega al menos un concepto.");
@@ -148,7 +162,14 @@ export default function SolicitudForm({
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-campo-600">Solicita</label>
-          <input className="input" value={solicitante} onChange={(e) => setSolicitante(e.target.value)} />
+          <select className="input" value={solicitante} onChange={(e) => setSolicitante(e.target.value)}>
+            <option value="">— elegir —</option>
+            {SOLICITANTES.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+            {/* solicitudes viejas con otro nombre: se conserva para no perderlo al editar */}
+            {solicitante && !SOLICITANTES.includes(solicitante) && <option value={solicitante}>{solicitante} (anterior)</option>}
+          </select>
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-campo-600">Campo</label>
@@ -176,8 +197,16 @@ export default function SolicitudForm({
           )}
         </div>
         <div className="sm:col-span-2 md:col-span-2">
-          <label className="mb-1 block text-xs font-medium text-campo-600">Para qué / dónde se usa</label>
-          <input className="input" value={uso} onChange={(e) => setUso(e.target.value)} />
+          <label className="mb-1 block text-xs font-medium text-campo-600">Cultivo</label>
+          <select className="input" value={uso} onChange={(e) => setUso(e.target.value)}>
+            <option value="">— elegir —</option>
+            <option value={CULTIVO_GENERAL}>General</option>
+            {cultivos.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+            {/* solicitudes viejas con texto libre: se conserva para no perderlo al editar */}
+            {uso && uso !== CULTIVO_GENERAL && !cultivos.includes(uso) && <option value={uso}>{uso} (anterior)</option>}
+          </select>
         </div>
         <div className="sm:col-span-2 md:col-span-2">
           <label className="mb-1 block text-xs font-medium text-campo-600">Notas</label>
